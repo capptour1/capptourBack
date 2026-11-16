@@ -28,10 +28,11 @@ export class ImageEditingAdapter {
    * @param {Buffer} params.imageBuffer - bytes de la imagen de entrada
    * @param {string} params.mimeType - MIME type de la imagen de entrada
    * @param {string} params.operation - una de CappTour.EDIT_OPERATION.*
-   * @param {Buffer} [params.backgroundAssetBuffer] - bytes del asset de fondo (predesignado)
-   * @param {string} [params.backgroundMimeType] - MIME type del asset de fondo
-   * @param {string} [params.color] - color hex para fondo sólido (ej: 'FFFFFF')
-   * @param {string} [params.prompt] - instrucción de texto para fondo generado
+   * @param {Buffer} [params.maskBuffer] - bytes de la máscara (remove_object, localized_edit)
+   * @param {string} [params.maskMimeType] - MIME type de la máscara
+   * @param {string} [params.prompt] - instrucción de texto para edición localizada o add_object
+   * @param {string} [params.lightType] - tipo de iluminación para relighting
+   * @param {string} [params.lightDirection] - dirección de luz opcional para relighting
    * @returns {Promise<Buffer>} bytes de la imagen resultante
    * @throws {Error} si el proveedor no puede completar la operación
    */
@@ -39,10 +40,11 @@ export class ImageEditingAdapter {
     operation,
     imageBuffer,
     mimeType,
-    backgroundAssetBuffer,
-    backgroundMimeType,
-    color,
+    maskBuffer,
+    maskMimeType,
     prompt,
+    lightType,
+    lightDirection,
   }) {
     throw new Error('Method not implemented: edit()');
   }

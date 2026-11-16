@@ -5,13 +5,10 @@ import AppError from '../utils/appError.js';
  * Los nombres y parámetros son de CappTour, no del proveedor externo.
  */
 export const EDIT_OPERATION = {
-  REMOVE_BACKGROUND: 'remove_background',
-  TRANSPARENT_BACKGROUND: 'transparent_background',
-  SOLID_COLOR_BACKGROUND: 'solid_color_background',
-  PREDESIGNED_BACKGROUND: 'predesigned_background',
-  TEXT_GENERATED_BACKGROUND: 'text_generated_background',
-  RELIGHTING: 'relighting',
   REMOVE_OBJECT: 'remove_object',
+  LOCALIZED_EDIT: 'localized_edit',
+  RELIGHTING: 'relighting',
+  ADD_OBJECT: 'add_object',
 };
 
 /**
@@ -50,10 +47,11 @@ class ImageEditingService {
    * @param {Buffer} params.imageBuffer - bytes de la imagen de entrada
    * @param {string} params.mimeType - MIME type de la imagen de entrada
    * @param {string} params.operation - una de EDIT_OPERATION.*
-   * @param {Buffer} [params.backgroundAssetBuffer] - bytes del asset de fondo (predesignado)
-   * @param {string} [params.backgroundMimeType] - MIME type del asset de fondo
-   * @param {string} [params.color] - color hex para fondo sólido (ej: 'FFFFFF')
-   * @param {string} [params.prompt] - instrucción de texto para fondo generado
+   * @param {Buffer} [params.maskBuffer] - bytes de la máscara (remove_object, localized_edit)
+   * @param {string} [params.maskMimeType] - MIME type de la máscara
+   * @param {string} [params.prompt] - instrucción de texto para edición localizada o add_object
+   * @param {string} [params.lightType] - tipo de iluminación para relighting
+   * @param {string} [params.lightDirection] - dirección de luz opcional para relighting
    * @returns {Promise<Buffer>} bytes de la imagen resultante
    * @throws {AppError} con código 503 si el proveedor no está disponible
    * @throws {Error} si el adaptador lanza un error de proveedor
@@ -62,12 +60,11 @@ class ImageEditingService {
     imageBuffer,
     mimeType,
     operation,
-    backgroundAssetBuffer,
-    backgroundMimeType,
-    color,
-    prompt,
     maskBuffer,
     maskMimeType,
+    prompt,
+    lightType,
+    lightDirection,
   }) {
     if (!this.isAvailable()) {
       throw new AppError('IMAGE_EDITING_UNAVAILABLE', 503);
@@ -77,12 +74,11 @@ class ImageEditingService {
       operation,
       imageBuffer,
       mimeType,
-      backgroundAssetBuffer,
-      backgroundMimeType,
-      color,
-      prompt,
       maskBuffer,
       maskMimeType,
+      prompt,
+      lightType,
+      lightDirection,
     });
   }
 }

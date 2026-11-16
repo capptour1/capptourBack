@@ -2,8 +2,10 @@ import express from 'express';
 import multer from 'multer';
 import authMiddleware from '../../middleware/auth.js';
 import ImageEditingService from '../../services/image-editing.service.js';
-import PhotoRoomAdapter from '../../services/photoroom.adapter.js';
 import BriaEraserAdapter from '../../services/bria-erasure.adapter.js';
+import BriaFibo2Adapter from '../../services/bria-fibo2-adapter.js';
+import BriaRelightAdapter from '../../services/bria-relight-adapter.js';
+import BriaAddObjectAdapter from '../../services/bria-add-object-adapter.js';
 import ImageEditingController from './controllers/image-editing.controller.js';
 
 const router = express.Router();
@@ -23,16 +25,26 @@ const upload = multer({
   },
 });
 
-// Instanciar adaptadores y servicios.
-// El servicio de edición general usa PhotoRoomAdapter para las operaciones
-// existentes (remove_background, transparent_background, etc.).
+// Instanciar adaptadores y servicios. Todos usan Bria como proveedor único.
 // El servicio de eliminación de objetos usa BriaEraserAdapter.
-const photoRoomAdapter = new PhotoRoomAdapter();
+// El servicio de edición localizada usa BriaFibo2Adapter.
+// El servicio de transformación de iluminación usa BriaRelightAdapter.
+// El servicio de agregado de objetos usa BriaAddObjectAdapter.
 const briaEraserAdapter = new BriaEraserAdapter();
+const briaFibo2Adapter = new BriaFibo2Adapter();
+const briaRelightAdapter = new BriaRelightAdapter();
+const briaAddObjectAdapter = new BriaAddObjectAdapter();
 
-const imageEditingService = new ImageEditingService(photoRoomAdapter);
 const briaEraserService = new ImageEditingService(briaEraserAdapter);
-const imageEditingController = new ImageEditingController(imageEditingService, briaEraserService);
+const briaFibo2Service = new ImageEditingService(briaFibo2Adapter);
+const briaRelightService = new ImageEditingService(briaRelightAdapter);
+const briaAddObjectService = new ImageEditingService(briaAddObjectAdapter);
+const imageEditingController = new ImageEditingController(
+  briaEraserService,
+  briaFibo2Service,
+  briaRelightService,
+  briaAddObjectService
+);
 
 /**
  * POST /api/image-editing/edit
