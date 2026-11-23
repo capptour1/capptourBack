@@ -34,7 +34,7 @@ const getInfoDashboard = async (id_usuario) => {
             atributes: [],
             model: Models.Usuarios,
             as: 'usuario',
-        },{
+        }, {
             model: Models.TipoExperiencia,
             as: 'tipoExperiencia',
             attributes: [],
@@ -103,72 +103,38 @@ const getInfoPhotoDbById = async (id_usuario) => {
 
 
 const getInfoSessionPhotoDbById = async (id_usuario) => {
-    const result = await sequelize.query(
-        `
-        SELECT
-            r.id_reserva,
-            r.id_fotografo,
-            r.fecha,
-            r.hora_inicio,
-            r.hora_fin,
-            r.estado,
-            r.notas,
-            r.fec_creacion,
-            r.latitud,
-            r.longitud,
-
-            c.id                      AS id_cliente,
-            c.nombre_completo         AS nombre_cliente,
-            c.foto_perfil             AS thumbnail_cliente,
-
-            rs.id_reserva_servicio,
-            rs.origen,
-            rs.id_origen,
-            rs.id_tarifa,
-
-            rs.nombre                 AS nombre_servicio,
-            rs.descripcion            AS descripcion_servicio,
-
-            rs.cantidad,
-
-            rs.editadas,
-            rs.no_editadas,
-
-            rs.precio_base,
-            rs.precio_minimo,
-            rs.precio_final,
-
-            tm.id_moneda,
-            tm.codigo,
-            tm.simbolo
-
-        FROM reserva.reserva r
-
-        INNER JOIN fotografo.fotografos f
-            ON f.id = r.id_fotografo
-
-        INNER JOIN auth.usuarios c
-            ON c.id = r.id_cliente
-
-        INNER JOIN reserva.reserva_servicio rs
-            ON rs.id_reserva = r.id_reserva
-
-        INNER JOIN public.tipo_moneda tm
-            ON tm.id_moneda = rs.id_moneda
-
-        WHERE f.id_usuario = CAST(:id_usuario AS int)
-
-        ORDER BY r.fecha DESC,
-                r.hora_inicio DESC,
-                r.fec_creacion DESC;
-        `,
-        {
-            replacements: { id_usuario },
-            type: QueryTypes.SELECT
-        }
-    );
-
-    return result;
+    return Models.Reserva.findAll({
+        where: {
+            '$fotografo.id_usuario$': id_usuario
+        },
+        include: [{
+            model: Models.Fotografos,
+            as: 'fotografo',
+            attributes: [],
+        }, {
+            model: Models.Usuarios,
+            as: 'cliente',
+            attributes: [
+                [Sequelize.col('id'), 'id_cliente'],
+                [Sequelize.col('nombre_completo'), 'nombre_cliente'],
+                [Sequelize.col('foto_perfil'), 'thumbnail_cliente']
+            ],
+        }, {
+            model: Models.ReservaServicio,
+            as: 'reservaServicio',
+            attributes: {
+                exclude: ['nombre', 'descripcion', 'id_moneda'],
+                include: [
+                    ['nombre', 'nombre_servicio'],
+                    ['descripcion', 'descripcion_servicio'],
+                ]
+            },
+            include: [{
+                model: Models.TipoMoneda,
+                as: 'tipoMoneda',
+            }]
+        }]
+    });
 }
 
 const changeStatusSession = async (id_reserva, estado) => {
