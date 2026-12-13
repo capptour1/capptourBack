@@ -271,6 +271,71 @@ const find_photographer_by_user_id = async (user_id) => {
   }
 };
 
+// ─── Sesiones ─────────────────────────────────────────────────────────────────
+
+const reserveSessionId = async (transaction) => {
+  const result = await sequelize.query(
+    "SELECT nextval('auth.sesiones_id_seq') as session_id",
+    { transaction, type: QueryTypes.SELECT }
+  );
+  return result[0].session_id;
+};
+
+const createSession = async (
+  sessionId,
+  userId,
+  token,
+  expiresAt,
+  provider,
+  device,
+  ip,
+  transaction
+) => {
+  await sequelize.query(
+    `INSERT INTO auth.sesiones
+       (id, id_usuario, token, proveedor, dispositivo, ip, expira_en, activo)
+     VALUES
+       (:id, :userId, :token, :provider, :device, :ip, :expiresAt, true)`,
+    {
+      replacements: {
+        id: sessionId,
+        userId,
+        token,
+        provider,
+        device,
+        ip,
+        expiresAt,
+      },
+      transaction,
+      type: QueryTypes.INSERT,
+    }
+  );
+};
+
+const invalidateSessionBySid = async (sessionId, userId) => {
+  await sequelize.query(
+    `UPDATE auth.sesiones
+     SET activo = false
+     WHERE id = :id AND id_usuario = :userId`,
+    {
+      replacements: { id: sessionId, userId },
+      type: QueryTypes.UPDATE,
+    }
+  );
+};
+
+const findSessionBySid = async (sessionId, userId) => {
+  const result = await sequelize.query(
+    `SELECT * FROM auth.sesiones
+     WHERE id = :id AND id_usuario = :userId`,
+    {
+      replacements: { id: sessionId, userId },
+      type: QueryTypes.SELECT,
+    }
+  );
+  return result.length > 0 ? result[0] : null;
+};
+
 // ─── Exports ──────────────────────────────────────────────────────────────────
 
 export default {
@@ -297,4 +362,10 @@ export default {
 
   // fotógrafo
   find_photographer_by_user_id,
+
+  // sesiones
+  reserveSessionId,
+  createSession,
+  invalidateSessionBySid,
+  findSessionBySid,
 };

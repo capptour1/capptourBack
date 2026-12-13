@@ -4,8 +4,7 @@ import chatSocket from './chat.socket.js';
 import requestSocket from './request.socket.js';
 import notificationSocket from './notification.socket.js';
 import locationSocket from './location.socket.js';
-
-const SECRET_KEY = process.env.JWT_SECRET || 'secret_key';
+import { JWT_SECRET } from '../config/jwt.js';
 
 // Instancia global de io — se exporta para que los servicios puedan emitir
 let _io = null;
@@ -30,7 +29,7 @@ export default function initSockets(server) {
       if (!token) {
         return next(new Error('Token requerido'));
       }
-      const payload = jwt.verify(token, SECRET_KEY);
+      const payload = jwt.verify(token, JWT_SECRET);
       socket.user = { id: payload.userId, userType: payload.userType };
       next();
     } catch (err) {

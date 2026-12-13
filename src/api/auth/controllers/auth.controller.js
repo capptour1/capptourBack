@@ -7,13 +7,13 @@ import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import media from '../../../utils/media.js';
 import storageService from '../../../services/storage.service.js';
+import { JWT_SECRET, TOKEN_EXPIRY } from '../../../config/jwt.js';
 
 const { createThumbnail } = media;
 const { successResponse, errorResponse } = HelperResponse;
 
-// JWT secret desde env; fallback al valor legacy para no romper tokens existentes
-const SECRET_KEY = process.env.JWT_SECRET || 'secret_key';
-const TOKEN_EXPIRY = '7d'; // aumentado de 2h a 7d para evitar cierres de sesión frecuentes
+const SECRET_KEY = JWT_SECRET;
+const TOKEN_EXPIRY_SECONDS = 7 * 24 * 60 * 60;
 
 // Cliente de Google para verificar idTokens
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -21,6 +21,7 @@ const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 // ─── Login email/password ─────────────────────────────────────────────────────
 
 const login = async (req, res) => {
+  let t = null;
   try {
     const { email, password } = req.body;
 
@@ -41,11 +42,34 @@ const login = async (req, res) => {
 
     const photographerInfo = await AuthDAO.find_photographer_by_user_id(user.id);
 
+    t = await AuthDAO.start_transaction();
+
+    // Reservar identificador de sesión antes de firmar el JWT
+    const sessionId = await AuthDAO.reserveSessionId(t);
+
+    // Calcular expiración exactamente igual al claim exp del JWT
+    const exp = Math.floor(Date.now() / 1000) + TOKEN_EXPIRY_SECONDS;
+    const expiresAt = new Date(exp * 1000);
+
     const token = jwt.sign(
-      { userId: user.id, userType: user.tipo_usuario },
+      { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
       SECRET_KEY,
-      { expiresIn: TOKEN_EXPIRY }
+      { expiresIn: TOKEN_EXPIRY_SECONDS }
     );
+
+    await AuthDAO.createSession(
+      sessionId,
+      user.id,
+      token,
+      expiresAt,
+      'local',
+      req.headers['user-agent'] || null,
+      req.ip || null,
+      t
+    );
+
+    await t.commit();
+    t = null;
 
     return successResponse(res, {
       token,
@@ -55,6 +79,7 @@ const login = async (req, res) => {
     }, 'Login exitoso');
 
   } catch (error) {
+    if (t) await t.rollback();
     return errorResponse(res, error);
   }
 };
@@ -149,12 +174,35 @@ const socialLogin = async (req, res) => {
     // 5. Buscar si el usuario es fotógrafo
     const photographerInfo = await AuthDAO.find_photographer_by_user_id(user.id);
 
-    // 6. Generar JWT con el mismo formato que el login normal
+    // 6. Crear sesión y generar JWT con el mismo formato que el login normal
+    t = await AuthDAO.start_transaction();
+
+    // Reservar identificador de sesión antes de firmar el JWT
+    const sessionId = await AuthDAO.reserveSessionId(t);
+
+    // Calcular expiración exactamente igual al claim exp del JWT
+    const exp = Math.floor(Date.now() / 1000) + TOKEN_EXPIRY_SECONDS;
+    const expiresAt = new Date(exp * 1000);
+
     const token = jwt.sign(
-      { userId: user.id, userType: user.tipo_usuario },
+      { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
       SECRET_KEY,
-      { expiresIn: TOKEN_EXPIRY }
+      { expiresIn: TOKEN_EXPIRY_SECONDS }
     );
+
+    await AuthDAO.createSession(
+      sessionId,
+      user.id,
+      token,
+      expiresAt,
+      provider,
+      req.headers['user-agent'] || null,
+      req.ip || null,
+      t
+    );
+
+    await t.commit();
+    t = null;
 
     return successResponse(res, {
       token,
@@ -329,6 +377,22 @@ const changePassword = async (req, res) => {
   }
 };
 
+// ─── Cierre de sesión ─────────────────────────────────────────────────────────
+
+const logout = async (req, res) => {
+  try {
+    const { sid, userId } = req.user;
+
+    if (sid) {
+      await AuthDAO.invalidateSessionBySid(sid, userId);
+    }
+
+    return successResponse(res, {}, 'Sesión cerrada correctamente');
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+};
+
 // ─── Exports ──────────────────────────────────────────────────────────────────
 
 export default {
@@ -337,4 +401,5 @@ export default {
   new_register_client,
   new_register_photographer,
   changePassword,
+  logout,
 };
