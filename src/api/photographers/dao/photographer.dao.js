@@ -15,7 +15,7 @@ const start_transaction = () => {
 // NUEVO DAO PARA BÚSQUEDA DE FOTÓGRAFOS DESDE APP MÓVIL
 
 const getInfoDashboard = async (id_usuario) => {
-    return Models.Fotografos.findAll({
+    return Models.Fotografos.findOne({
         attributes: {
             exclude: ['id'],
             include: [
@@ -48,32 +48,6 @@ const getInfoDashboard = async (id_usuario) => {
             model: Models.TipoRol,
             as: 'tipoRol',
             attributes: [],
-        }, {
-            model: Models.Reserva,
-            as: 'reservas',
-            include: [{
-                model: Models.ReservaServicio,
-                attributes: {
-                    exclude: ['nombre', 'descripcion', 'id_moneda'],
-                    include: [
-                        ['nombre', 'nombre_servicio'],
-                        ['descripcion', 'descripcion_servicio'],
-                    ]
-                },
-                as: 'reservaServicio',
-                include: [{
-                    model: Models.TipoMoneda,
-                    as: 'tipoMoneda',
-                }],
-            }, {
-                model: Models.Usuarios,
-                as: 'cliente',
-                attributes: [
-                    [Sequelize.col('id'), 'id_cliente'],
-                    [Sequelize.col('nombre_completo'), 'nombre_cliente'],
-                    [Sequelize.col('foto_perfil'), 'thumbnail_cliente']
-                ],
-            }],
         }],
     });
 

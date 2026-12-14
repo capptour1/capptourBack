@@ -9,7 +9,6 @@ export default (sequelize, DataTypes) => {
         id_usuario: {
             type: DataTypes.INTEGER,
             allowNull: false,
-            primaryKey: true,
         },
         token: {
             type: DataTypes.TEXT,

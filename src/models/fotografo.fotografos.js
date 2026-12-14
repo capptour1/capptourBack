@@ -9,7 +9,7 @@ export default (sequelize, DataTypes) => {
         id_usuario: {
             type: DataTypes.INTEGER,
             allowNull: true,
-            primaryKey: true,
+            unique: true,
         },
         creado_en: {
             type: DataTypes.DATE,
@@ -29,13 +29,11 @@ export default (sequelize, DataTypes) => {
         id_experiencia: {
             type: DataTypes.INTEGER,
             allowNull: false,
-            primaryKey: true,
             defaultValue: 1,
         },
         id_rol: {
             type: DataTypes.INTEGER,
             allowNull: false,
-            primaryKey: true,
             defaultValue: 1,
         },
         descripcion: {

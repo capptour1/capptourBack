@@ -17,7 +17,7 @@ const getInfoDashboard = async (req, res) => {
   try {
     const { id_usuario } = req.body;
     const photographerInfo = await PhotographerDAO.getInfoDashboard(id_usuario);
-    if (!photographerInfo || photographerInfo.length === 0) {
+    if (!photographerInfo) {
       throw new AppError('Fotógrafo no encontrado', 404);
     }
     successResponse(res, photographerInfo[0], 'Información del fotógrafo obtenida correctamente');
