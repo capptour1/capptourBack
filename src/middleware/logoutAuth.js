@@ -8,7 +8,7 @@ import { JWT_SECRET } from '../config/jwt.js';
  * el cierre de sesión incluso cuando el token ya expiró o la sesión ya fue
  * revocada. Nunca permite que un token con firma incorrecta revoque una sesión.
  *
- * Establece req.user = { id, userType, sid } para uso del controlador.
+ * Establece req.user = { userId, userType, sid } para uso del controlador.
  */
 const logoutAuthMiddleware = (req, res, next) => {
   try {
@@ -24,7 +24,7 @@ const logoutAuthMiddleware = (req, res, next) => {
     const payload = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
 
     req.user = {
-      id: payload.userId,
+      userId: payload.userId,
       userType: payload.userType,
       sid: payload.sid,
     };

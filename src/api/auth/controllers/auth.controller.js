@@ -3,17 +3,17 @@ import PhotographerDAO from '../../photographers/dao/photographer.dao.js';
 import AppError from '../../../utils/appError.js';
 import HelperResponse from '../../../utils/helperResponse.js';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import media from '../../../utils/media.js';
 import storageService from '../../../services/storage.service.js';
-import { JWT_SECRET, TOKEN_EXPIRY } from '../../../config/jwt.js';
+import { JWT_SECRET, TOKEN_EXPIRY_SECONDS } from '../../../config/jwt.js';
 
 const { createThumbnail } = media;
 const { successResponse, errorResponse } = HelperResponse;
 
 const SECRET_KEY = JWT_SECRET;
-const TOKEN_EXPIRY_SECONDS = 7 * 24 * 60 * 60;
 
 // Cliente de Google para verificar idTokens
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -47,20 +47,25 @@ const login = async (req, res) => {
     // Reservar identificador de sesión antes de firmar el JWT
     const sessionId = await AuthDAO.reserveSessionId(t);
 
-    // Calcular expiración exactamente igual al claim exp del JWT
-    const exp = Math.floor(Date.now() / 1000) + TOKEN_EXPIRY_SECONDS;
-    const expiresAt = new Date(exp * 1000);
-
     const token = jwt.sign(
       { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
       SECRET_KEY,
       { expiresIn: TOKEN_EXPIRY_SECONDS }
     );
 
+    // Obtener el claim exp real del JWT firmado para garantizar que
+    // expira_en coincida exactamente con la expiración del token.
+    const decoded = jwt.decode(token);
+    const expiresAt = new Date(decoded.exp * 1000);
+
+    // Almacenar hash SHA-256 del JWT, no el token completo, para reducir
+    // la exposición de credenciales en caso de filtrado de base de datos.
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
     await AuthDAO.createSession(
       sessionId,
       user.id,
-      token,
+      tokenHash,
       expiresAt,
       'local',
       req.headers['user-agent'] || null,
@@ -180,20 +185,25 @@ const socialLogin = async (req, res) => {
     // Reservar identificador de sesión antes de firmar el JWT
     const sessionId = await AuthDAO.reserveSessionId(t);
 
-    // Calcular expiración exactamente igual al claim exp del JWT
-    const exp = Math.floor(Date.now() / 1000) + TOKEN_EXPIRY_SECONDS;
-    const expiresAt = new Date(exp * 1000);
-
     const token = jwt.sign(
       { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
       SECRET_KEY,
       { expiresIn: TOKEN_EXPIRY_SECONDS }
     );
 
+    // Obtener el claim exp real del JWT firmado para garantizar que
+    // expira_en coincida exactamente con la expiración del token.
+    const decoded = jwt.decode(token);
+    const expiresAt = new Date(decoded.exp * 1000);
+
+    // Almacenar hash SHA-256 del JWT, no el token completo, para reducir
+    // la exposición de credenciales en caso de filtrado de base de datos.
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
     await AuthDAO.createSession(
       sessionId,
       user.id,
-      token,
+      tokenHash,
       expiresAt,
       provider,
       req.headers['user-agent'] || null,
@@ -384,6 +394,35 @@ const logout = async (req, res) => {
     const { sid, userId } = req.user;
 
     if (sid) {
+      const sessions = await AuthDAO.getSessionById(sid);
+
+      if (sessions.length === 0) {
+        // Sesión inexistente: logout idempotente.
+        return successResponse(res, {}, 'Sesión cerrada correctamente');
+      }
+
+      // Verificar si alguna sesión con este id pertenece al usuario autenticado.
+      const ownsSession = sessions.some((s) => s.id_usuario === userId);
+
+      if (!ownsSession) {
+        // La sesión existe pero pertenece a otro usuario.
+        return res.status(403).json({
+          status: 'error',
+          message: 'No autorizado para revocar esta sesión',
+        });
+      }
+
+      // El usuario es propietario de al menos una sesión con este id.
+      // Verificar si todas las sesiones propias ya están inactivas.
+      const ownSessions = sessions.filter((s) => s.id_usuario === userId);
+      const allInactive = ownSessions.every((s) => !s.activo);
+
+      if (allInactive) {
+        // Ya está inactiva: logout idempotente.
+        return successResponse(res, {}, 'Sesión cerrada correctamente');
+      }
+
+      // Al menos una sesión propia está activa: invalidarla.
       await AuthDAO.invalidateSessionBySid(sid, userId);
     }
 

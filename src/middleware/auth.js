@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import AppError from '../utils/appError.js';
-import { JWT_SECRET } from '../config/jwt.js';
+import { JWT_SECRET, SESSION_VALIDATION_MODE } from '../config/jwt.js';
 import AuthDAO from '../api/auth/dao/auth.dao.js';
 
 /**
@@ -9,9 +9,12 @@ import AuthDAO from '../api/auth/dao/auth.dao.js';
  * y establece req.user = { id, userType }.
  *
  * Cuando el JWT contiene el claim `sid`, valida adicionalmente que la
- * sesión exista en auth.sesiones y esté activa. Durante el período de
- * transición, los JWT antiguos sin `sid` pasan la validación de firma y
- * expiración únicamente.
+ * sesión exista en auth.sesiones y esté activa.
+ *
+ * Modos de validación:
+ * - 'transitional' (por defecto): JWT con sid se valida contra auth.sesiones.
+ *   JWT antiguos sin sid pasan validación de firma/expiración únicamente.
+ * - 'strict': cualquier JWT sin sid es rechazado.
  */
 const authMiddleware = async (req, res, next) => {
   try {
@@ -35,6 +38,9 @@ const authMiddleware = async (req, res, next) => {
       if (session.expira_en < new Date()) {
         return res.status(401).json({ message: 'Sesión expirada' });
       }
+    } else if (SESSION_VALIDATION_MODE === 'strict') {
+      // JWT antiguo sin sid: rechazar en modo estricto
+      return res.status(401).json({ message: 'Token sin identificador de sesión. Sesión inválida.' });
     }
 
     req.user = { id: payload.userId, userType: payload.userType };

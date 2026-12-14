@@ -313,7 +313,7 @@ const createSession = async (
 };
 
 const invalidateSessionBySid = async (sessionId, userId) => {
-  await sequelize.query(
+  const result = await sequelize.query(
     `UPDATE auth.sesiones
      SET activo = false
      WHERE id = :id AND id_usuario = :userId`,
@@ -322,6 +322,19 @@ const invalidateSessionBySid = async (sessionId, userId) => {
       type: QueryTypes.UPDATE,
     }
   );
+  // Sequelize devuelve [rowCount] para UPDATE con type QueryTypes.UPDATE
+  return result[0] || 0;
+};
+
+const getSessionById = async (sessionId) => {
+  const result = await sequelize.query(
+    `SELECT id, id_usuario, activo, expira_en FROM auth.sesiones WHERE id = :id`,
+    {
+      replacements: { id: sessionId },
+      type: QueryTypes.SELECT,
+    }
+  );
+  return result;
 };
 
 const findSessionBySid = async (sessionId, userId) => {
@@ -368,4 +381,5 @@ export default {
   createSession,
   invalidateSessionBySid,
   findSessionBySid,
+  getSessionById,
 };
