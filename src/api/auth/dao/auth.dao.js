@@ -290,19 +290,35 @@ const DEVICE_MAX_LENGTH = 100;
 const trimDevice = (device) =>
   device ? String(device).slice(0, DEVICE_MAX_LENGTH) : null;
 
+// Fechas con el reloj de PostgreSQL (hallazgo L-3 de Fase 1: defaultValue NOW de
+// Sequelize usa el reloj de Node). Estrategia única: literales de Sequelize en
+// Models.Sesiones.create/update. Las columnas son timestamp sin zona (UTC).
+const AHORA_PG = "timezone('UTC', now())";
+
+// Expiración = ahora de PostgreSQL + ttlDays. ttlDays se valida como entero
+// para poder interpolarlo en el literal sin riesgo de inyección.
+const expiraPg = (ttlDays) => {
+  if (!Number.isInteger(ttlDays) || ttlDays < 1 || ttlDays > 365) {
+    throw new Error('ttlDays inválido');
+  }
+  return sequelize.literal(`${AHORA_PG} + interval '${ttlDays} days'`);
+};
+
 // `token` es el valor que se persiste en la columna física `token`
-// (atributo refresh_token_hash del modelo). Varias sesiones por usuario
-// son válidas: cada una tiene su propio id (sid).
+// (atributo refresh_token_hash del modelo): SHA-256 del secreto del refresh.
+// Varias sesiones por usuario son válidas: cada una tiene su propio id (sid).
+// creado_en, ultimo_uso_en y expira_en los calcula PostgreSQL.
 const createSession = async (
   sessionId,
   userId,
   token,
-  expiresAt,
+  ttlDays,
   provider,
   device,
   ip,
   transaction
 ) => {
+  const expira = expiraPg(ttlDays);
   await Models.Sesiones.create(
     {
       id: sessionId,
@@ -311,7 +327,9 @@ const createSession = async (
       proveedor: provider,
       dispositivo: trimDevice(device),
       ip,
-      expira_en: expiresAt,
+      creado_en: sequelize.literal(AHORA_PG),
+      ultimo_uso_en: sequelize.literal(AHORA_PG),
+      expira_en: expira,
       activo: true,
     },
     { transaction }
@@ -331,7 +349,11 @@ const invalidateSessionBySid = async (
     throw new Error('Motivo de revocación inválido');
   }
   const [affected] = await Models.Sesiones.update(
-    { activo: false, revocado_en: new Date(), motivo_revocacion: motivo },
+    {
+      activo: false,
+      revocado_en: sequelize.literal(AHORA_PG),
+      motivo_revocacion: motivo,
+    },
     { where: { id: sessionId, id_usuario: userId, activo: true }, transaction }
   );
   return affected;
@@ -345,11 +367,66 @@ const getSessionById = async (sessionId) => {
   });
 };
 
+// `vigente` lo calcula PostgreSQL (expira_en > ahora); nunca se compara en Node.
+const vigenteAttr = () => [
+  sequelize.literal(`"expira_en" > ${AHORA_PG}`),
+  'vigente',
+];
+
 const findSessionBySid = async (sessionId, userId) => {
   return Models.Sesiones.findOne({
+    attributes: ['id', 'id_usuario', 'activo', vigenteAttr()],
     where: { id: sessionId, id_usuario: userId },
     raw: true,
   });
+};
+
+// Lectura con bloqueo de fila (SELECT ... FOR UPDATE). Requiere transacción.
+const findSessionForUpdate = async (sessionId, transaction) => {
+  return Models.Sesiones.findOne({
+    attributes: [
+      'id',
+      'id_usuario',
+      'refresh_token_hash',
+      'refresh_hash_anterior',
+      'activo',
+      vigenteAttr(),
+    ],
+    where: { id: sessionId },
+    lock: transaction.LOCK.UPDATE,
+    transaction,
+    raw: true,
+  });
+};
+
+// Rotación condicional: solo si la sesión sigue activa y el hash vigente es el
+// esperado. Devuelve el número de filas afectadas.
+const rotateRefresh = async (
+  { sessionId, expectedHash, newHash, ttlDays },
+  transaction
+) => {
+  const [affected] = await Models.Sesiones.update(
+    {
+      refresh_hash_anterior: expectedHash,
+      refresh_token_hash: newHash,
+      expira_en: expiraPg(ttlDays),
+      ultimo_uso_en: sequelize.literal(AHORA_PG),
+    },
+    {
+      where: { id: sessionId, activo: true, refresh_token_hash: expectedHash },
+      transaction,
+    }
+  );
+  return affected;
+};
+
+// Solo id y tipo_usuario (find_user_by_id trae password y no admite transacción).
+const findUserTypeById = async (userId, transaction) => {
+  const rows = await sequelize.query(
+    'SELECT id, tipo_usuario FROM auth.usuarios WHERE id = :userId',
+    { replacements: { userId }, type: QueryTypes.SELECT, transaction }
+  );
+  return rows[0] ?? null;
 };
 
 // ─── Exports ──────────────────────────────────────────────────────────────────
@@ -385,4 +462,7 @@ export default {
   invalidateSessionBySid,
   findSessionBySid,
   getSessionById,
+  findSessionForUpdate,
+  rotateRefresh,
+  findUserTypeById,
 };

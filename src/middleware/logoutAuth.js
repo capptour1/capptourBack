@@ -1,14 +1,14 @@
-import jwt from 'jsonwebtoken';
-import { JWT_SECRET } from '../config/jwt.js';
+import SessionService from '../api/auth/services/session.service.js';
 
 /**
  * Middleware de autenticación específico para el endpoint de logout.
  *
- * Verifica únicamente la firma del JWT (ignora la expiración) para permitir
- * el cierre de sesión incluso cuando el token ya expiró o la sesión ya fue
- * revocada. Nunca permite que un token con firma incorrecta revoque una sesión.
+ * Verifica firma HS256 y claims obligatorios, e ignora la expiración (solo aquí)
+ * para permitir el cierre de sesión con un access expirado. No consulta la BD:
+ * la pertenencia de la sesión al usuario la protege el controlador/servicio.
+ * Nunca permite que un token con firma incorrecta revoque una sesión.
  *
- * Establece req.user = { userId, userType, sid } para uso del controlador.
+ * Establece req.user = { id, userId, userType, sid }.
  */
 const logoutAuthMiddleware = (req, res, next) => {
   try {
@@ -16,19 +16,14 @@ const logoutAuthMiddleware = (req, res, next) => {
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({ message: 'Token requerido' });
     }
-
     const token = authHeader.split(' ')[1];
-
-    // Verificar únicamente la firma; ignorar expiración para permitir
-    // logout de tokens ya expirados con firma válida.
-    const payload = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
-
+    const identity = SessionService.decodeLogoutToken(token);
     req.user = {
-      userId: payload.userId,
-      userType: payload.userType,
-      sid: payload.sid,
+      id: identity.userId,
+      userId: identity.userId,
+      userType: identity.userType,
+      sid: identity.sid,
     };
-
     next();
   } catch (err) {
     return res.status(401).json({ message: 'Token inválido' });

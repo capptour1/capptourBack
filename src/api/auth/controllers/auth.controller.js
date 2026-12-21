@@ -1,19 +1,15 @@
 import AuthDAO from '../dao/auth.dao.js';
+import SessionService from '../services/session.service.js';
 import PhotographerDAO from '../../photographers/dao/photographer.dao.js';
 import AppError from '../../../utils/appError.js';
 import HelperResponse from '../../../utils/helperResponse.js';
-import jwt from 'jsonwebtoken';
-import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import media from '../../../utils/media.js';
 import storageService from '../../../services/storage.service.js';
-import { JWT_SECRET, TOKEN_EXPIRY_SECONDS } from '../../../config/jwt.js';
 
 const { createThumbnail } = media;
 const { successResponse, errorResponse } = HelperResponse;
-
-const SECRET_KEY = JWT_SECRET;
 
 // Cliente de Google para verificar idTokens
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -21,7 +17,6 @@ const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 // ─── Login email/password ─────────────────────────────────────────────────────
 
 const login = async (req, res) => {
-  let t = null;
   try {
     const { email, password } = req.body;
 
@@ -42,49 +37,23 @@ const login = async (req, res) => {
 
     const photographerInfo = await AuthDAO.find_photographer_by_user_id(user.id);
 
-    t = await AuthDAO.start_transaction();
-
-    // Reservar identificador de sesión antes de firmar el JWT
-    const sessionId = await AuthDAO.reserveSessionId(t);
-
-    const token = jwt.sign(
-      { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
-      SECRET_KEY,
-      { expiresIn: TOKEN_EXPIRY_SECONDS }
-    );
-
-    // Obtener el claim exp real del JWT firmado para garantizar que
-    // expira_en coincida exactamente con la expiración del token.
-    const decoded = jwt.decode(token);
-    const expiresAt = new Date(decoded.exp * 1000);
-
-    // Almacenar hash SHA-256 del JWT, no el token completo, para reducir
-    // la exposición de credenciales en caso de filtrado de base de datos.
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-
-    await AuthDAO.createSession(
-      sessionId,
-      user.id,
-      tokenHash,
-      expiresAt,
-      'local',
-      req.headers['user-agent'] || null,
-      req.ip || null,
-      t
-    );
-
-    await t.commit();
-    t = null;
+    // Mismo mecanismo de sesión que el login social (el servicio abre su transacción).
+    const { accessToken, refreshToken } = await SessionService.createSession({
+      user,
+      provider: 'local',
+      device: req.headers['user-agent'],
+      ip: req.ip,
+    });
 
     return successResponse(res, {
-      token,
+      accessToken,
+      refreshToken,
       userId: user.id,
       userType: user.tipo_usuario,
       photographerId: photographerInfo ? photographerInfo.id : null,
     }, 'Login exitoso');
 
   } catch (error) {
-    if (t) await t.rollback();
     return errorResponse(res, error);
   }
 };
@@ -179,43 +148,17 @@ const socialLogin = async (req, res) => {
     // 5. Buscar si el usuario es fotógrafo
     const photographerInfo = await AuthDAO.find_photographer_by_user_id(user.id);
 
-    // 6. Crear sesión y generar JWT con el mismo formato que el login normal
-    t = await AuthDAO.start_transaction();
-
-    // Reservar identificador de sesión antes de firmar el JWT
-    const sessionId = await AuthDAO.reserveSessionId(t);
-
-    const token = jwt.sign(
-      { userId: user.id, userType: user.tipo_usuario, sid: sessionId },
-      SECRET_KEY,
-      { expiresIn: TOKEN_EXPIRY_SECONDS }
-    );
-
-    // Obtener el claim exp real del JWT firmado para garantizar que
-    // expira_en coincida exactamente con la expiración del token.
-    const decoded = jwt.decode(token);
-    const expiresAt = new Date(decoded.exp * 1000);
-
-    // Almacenar hash SHA-256 del JWT, no el token completo, para reducir
-    // la exposición de credenciales en caso de filtrado de base de datos.
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-
-    await AuthDAO.createSession(
-      sessionId,
-      user.id,
-      tokenHash,
-      expiresAt,
+    // 6. Crear sesión con el mismo mecanismo que el login normal
+    const { accessToken, refreshToken } = await SessionService.createSession({
+      user,
       provider,
-      req.headers['user-agent'] || null,
-      req.ip || null,
-      t
-    );
-
-    await t.commit();
-    t = null;
+      device: req.headers['user-agent'],
+      ip: req.ip,
+    });
 
     return successResponse(res, {
-      token,
+      accessToken,
+      refreshToken,
       userId: user.id,
       userType: user.tipo_usuario,
       photographerId: photographerInfo ? photographerInfo.id : null,
@@ -393,40 +336,27 @@ const logout = async (req, res) => {
   try {
     const { sid, userId } = req.user;
 
-    if (sid) {
-      const sessions = await AuthDAO.getSessionById(sid);
-
-      if (sessions.length === 0) {
-        // Sesión inexistente: logout idempotente.
-        return successResponse(res, {}, 'Sesión cerrada correctamente');
-      }
-
-      // Verificar si alguna sesión con este id pertenece al usuario autenticado.
-      const ownsSession = sessions.some((s) => s.id_usuario === userId);
-
-      if (!ownsSession) {
-        // La sesión existe pero pertenece a otro usuario.
-        return res.status(403).json({
-          status: 'error',
-          message: 'No autorizado para revocar esta sesión',
-        });
-      }
-
-      // El usuario es propietario de al menos una sesión con este id.
-      // Verificar si todas las sesiones propias ya están inactivas.
-      const ownSessions = sessions.filter((s) => s.id_usuario === userId);
-      const allInactive = ownSessions.every((s) => !s.activo);
-
-      if (allInactive) {
-        // Ya está inactiva: logout idempotente.
-        return successResponse(res, {}, 'Sesión cerrada correctamente');
-      }
-
-      // Al menos una sesión propia está activa: invalidarla.
-      await AuthDAO.invalidateSessionBySid(sid, userId);
-    }
+    // Idempotente: sesión inexistente o ya inactiva también responde 200.
+    // 403 (AppError) si la sesión pertenece a otro usuario.
+    await SessionService.revokeSession({ sid, userId, reason: 'logout' });
 
     return successResponse(res, {}, 'Sesión cerrada correctamente');
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+};
+
+// ─── Renovación de tokens ─────────────────────────────────────────────────────
+
+const refresh = async (req, res) => {
+  try {
+    const { refreshToken } = req.body ?? {};
+    const data = await SessionService.refreshSession(refreshToken);
+    return successResponse(
+      res,
+      { accessToken: data.accessToken, refreshToken: data.refreshToken },
+      'Token renovado'
+    );
   } catch (error) {
     return errorResponse(res, error);
   }
@@ -441,4 +371,5 @@ export default {
   new_register_photographer,
   changePassword,
   logout,
+  refresh,
 };
