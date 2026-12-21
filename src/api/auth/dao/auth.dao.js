@@ -1,6 +1,7 @@
-import sequelize from '../../../models/index.js';
+import sequelize, { Models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import bcrypt from 'bcrypt';
+import { MOTIVOS_REVOCACION } from '../../../models/auth.sesiones.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -281,6 +282,17 @@ const reserveSessionId = async (transaction) => {
   return result[0].session_id;
 };
 
+// Longitud máxima de auth.sesiones.dispositivo (varchar(100)).
+const DEVICE_MAX_LENGTH = 100;
+
+// El user-agent es solo descriptivo: se recorta para que un valor largo
+// no cause error de inserción.
+const trimDevice = (device) =>
+  device ? String(device).slice(0, DEVICE_MAX_LENGTH) : null;
+
+// `token` es el valor que se persiste en la columna física `token`
+// (atributo refresh_token_hash del modelo). Varias sesiones por usuario
+// son válidas: cada una tiene su propio id (sid).
 const createSession = async (
   sessionId,
   userId,
@@ -291,62 +303,53 @@ const createSession = async (
   ip,
   transaction
 ) => {
-  await sequelize.query(
-    `INSERT INTO auth.sesiones
-       (id, id_usuario, token, proveedor, dispositivo, ip, expira_en, activo)
-     VALUES
-       (:id, :userId, :token, :provider, :device, :ip, :expiresAt, true)`,
+  await Models.Sesiones.create(
     {
-      replacements: {
-        id: sessionId,
-        userId,
-        token,
-        provider,
-        device,
-        ip,
-        expiresAt,
-      },
-      transaction,
-      type: QueryTypes.INSERT,
-    }
+      id: sessionId,
+      id_usuario: userId,
+      refresh_token_hash: token,
+      proveedor: provider,
+      dispositivo: trimDevice(device),
+      ip,
+      expira_en: expiresAt,
+      activo: true,
+    },
+    { transaction }
   );
 };
 
-const invalidateSessionBySid = async (sessionId, userId) => {
-  const result = await sequelize.query(
-    `UPDATE auth.sesiones
-     SET activo = false
-     WHERE id = :id AND id_usuario = :userId`,
-    {
-      replacements: { id: sessionId, userId },
-      type: QueryTypes.UPDATE,
-    }
+// Revoca únicamente la sesión activa `sessionId` del usuario. No toca otras sesiones
+// ni sobrescribe los datos de una revocación previa.
+const invalidateSessionBySid = async (
+  sessionId,
+  userId,
+  motivo = 'logout',
+  transaction
+) => {
+  // Solo logout | reuse | all. null y '' se rechazan (isIn del modelo no valida null).
+  if (!MOTIVOS_REVOCACION.includes(motivo)) {
+    throw new Error('Motivo de revocación inválido');
+  }
+  const [affected] = await Models.Sesiones.update(
+    { activo: false, revocado_en: new Date(), motivo_revocacion: motivo },
+    { where: { id: sessionId, id_usuario: userId, activo: true }, transaction }
   );
-  // Sequelize devuelve [rowCount] para UPDATE con type QueryTypes.UPDATE
-  return result[0] || 0;
+  return affected;
 };
 
 const getSessionById = async (sessionId) => {
-  const result = await sequelize.query(
-    `SELECT id, id_usuario, activo, expira_en FROM auth.sesiones WHERE id = :id`,
-    {
-      replacements: { id: sessionId },
-      type: QueryTypes.SELECT,
-    }
-  );
-  return result;
+  return Models.Sesiones.findAll({
+    attributes: ['id', 'id_usuario', 'activo', 'expira_en'],
+    where: { id: sessionId },
+    raw: true,
+  });
 };
 
 const findSessionBySid = async (sessionId, userId) => {
-  const result = await sequelize.query(
-    `SELECT * FROM auth.sesiones
-     WHERE id = :id AND id_usuario = :userId`,
-    {
-      replacements: { id: sessionId, userId },
-      type: QueryTypes.SELECT,
-    }
-  );
-  return result.length > 0 ? result[0] : null;
+  return Models.Sesiones.findOne({
+    where: { id: sessionId, id_usuario: userId },
+    raw: true,
+  });
 };
 
 // ─── Exports ──────────────────────────────────────────────────────────────────
