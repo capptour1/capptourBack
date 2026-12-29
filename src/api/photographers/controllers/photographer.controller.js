@@ -20,7 +20,7 @@ const getInfoDashboard = async (req, res) => {
     if (!photographerInfo) {
       throw new AppError('Fotógrafo no encontrado', 404);
     }
-    successResponse(res, photographerInfo[0], 'Información del fotógrafo obtenida correctamente');
+    successResponse(res, photographerInfo, 'Información del fotógrafo obtenida correctamente');
   } catch (error) {
     return errorResponse(res, error);
   }
